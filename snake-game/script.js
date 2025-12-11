@@ -10,12 +10,18 @@ const baseSpeed = 140; // milliseconds per step (desktop pacing)
 let snake;
 let direction;
 let bufferedDirection;
-let fruit;
+let fruits = [];
+const numFruits = 4;
+let bombs = [];
+const numBombs = 2;
 let score;
+let health;
 let highScore = localStorage.getItem('snakeHighScore') || 0;
 let loopId = null;
+let gameStarted = false;
 
 highScoreValue.textContent = highScore;
+const healthBar = document.getElementById('healthBar');
 
 function initSnake() {
     const center = Math.floor(tiles / 2);
@@ -28,21 +34,64 @@ function initSnake() {
     bufferedDirection = { ...direction };
 }
 
-function spawnFruit() {
+const fruitImages = [
+    'apple.png', 'citrusfruit.png', 'cucumber.png', 'fig.png', 
+    'grapefruit.png', 'kiwi.png', 'lemon.png', 'papaya.png', 
+    'passionfruit.png', 'pear.png', 'pomegranate.png', 'watermelon.png'
+].map(src => {
+    const img = new Image();
+    img.src = `imgs/${src}`;
+    return img;
+});
+
+const bombImage = new Image();
+bombImage.src = 'imgs/bird.png';
+
+function spawnItem(collection) {
+    let newItem;
     do {
-        fruit = {
+        newItem = {
             x: Math.floor(Math.random() * tiles),
-            y: Math.floor(Math.random() * tiles)
+            y: Math.floor(Math.random() * tiles),
         };
-    } while (snake.some(segment => segment.x === fruit.x && segment.y === fruit.y));
+    } while (
+        snake.some(segment => segment.x === newItem.x && segment.y === newItem.y) ||
+        fruits.some(f => f.x === newItem.x && f.y === newItem.y) ||
+        bombs.some(b => b.x === newItem.x && b.y === newItem.y)
+    );
+    
+    if (collection === 'fruits') {
+        newItem.image = fruitImages[Math.floor(Math.random() * fruitImages.length)];
+        fruits.push(newItem);
+    } else if (collection === 'bombs') {
+        bombs.push(newItem);
+    }
 }
+
+function updateHealthDisplay() {
+    healthBar.innerHTML = '';
+    for (let i = 0; i < health; i++) {
+        healthBar.innerHTML += '♥';
+    }
+}
+
 
 function resetGame() {
     initSnake();
-    spawnFruit();
+    fruits = [];
+    bombs = [];
+    health = 3;
+    updateHealthDisplay();
+    for (let i = 0; i < numFruits; i++) {
+        spawnItem('fruits');
+    }
+    for (let i = 0; i < numBombs; i++) {
+        spawnItem('bombs');
+    }
     score = 0;
     scoreValue.textContent = score.toString();
     canvas.dataset.over = 'false';
+    gameStarted = false;
 
     if (loopId) {
         clearInterval(loopId);
@@ -51,20 +100,7 @@ function resetGame() {
 }
 
 function drawBoard() {
-    ctx.fillStyle = '#050608';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-    for (let i = 0; i <= tiles; i++) {
-        ctx.beginPath();
-        ctx.moveTo(i * gridSize, 0);
-        ctx.lineTo(i * gridSize, canvas.height);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(0, i * gridSize);
-        ctx.lineTo(canvas.width, i * gridSize);
-        ctx.stroke();
-    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
 function drawSnake() {
@@ -81,24 +117,26 @@ function drawSnake() {
     });
 }
 
-function drawFruit() {
-    const centerX = fruit.x * gridSize + gridSize / 2;
-    const centerY = fruit.y * gridSize + gridSize / 2;
+function drawFruits() {
+    fruits.forEach(fruit => {
+        if (fruit.image && fruit.image.complete) {
+            ctx.drawImage(fruit.image, fruit.x * gridSize, fruit.y * gridSize, gridSize, gridSize);
+        }
+    });
+}
 
-    ctx.fillStyle = '#ff5d73';
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, gridSize / 2.4, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#53d769';
-    ctx.beginPath();
-    ctx.ellipse(centerX - 6, centerY - gridSize / 2.4, 6, 12, Math.PI / 6, 0, Math.PI * 2);
-    ctx.fill();
+function drawBombs() {
+    if (bombImage.complete) {
+        bombs.forEach(bomb => {
+            ctx.drawImage(bombImage, bomb.x * gridSize, bomb.y * gridSize, gridSize, gridSize);
+        });
+    }
 }
 
 function render() {
     drawBoard();
-    drawFruit();
+    drawFruits();
+    drawBombs();
     drawSnake();
 }
 
@@ -106,6 +144,8 @@ function handleGameOver() {
     clearInterval(loopId);
     loopId = null;
     canvas.dataset.over = 'true';
+    backgroundMusic.pause();
+    backgroundMusic.currentTime = 0;
 
     if (score > highScore) {
         highScore = score;
@@ -125,10 +165,17 @@ function handleGameOver() {
     ctx.textAlign = 'left';
 }
 
-function step() {
-    const nextHead = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
+const eatSoundSources = ['sounds/chomping sound.mp3', 'sounds/eat sound2.mp3'];
+const birdSound = new Audio('sounds/bird sound.mp3');
+const backgroundMusic = new Audio('sounds/background music.mp3');
+backgroundMusic.loop = true;
 
-    // collisions
+function step() {
+    if (!gameStarted) return;
+    const nextHead = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
+    backgroundMusic.play();
+
+    // Wall and self collisions are instant game over
     if (
         nextHead.x < 0 || nextHead.x >= tiles ||
         nextHead.y < 0 || nextHead.y >= tiles ||
@@ -138,14 +185,36 @@ function step() {
         return;
     }
 
+    // Bomb collision
+    const hitBombIndex = bombs.findIndex(bomb => bomb.x === nextHead.x && bomb.y === nextHead.y);
+    if (hitBombIndex > -1) {
+        birdSound.play();
+        health--;
+        updateHealthDisplay();
+        bombs.splice(hitBombIndex, 1);
+        spawnItem('bombs');
+        if (health <= 0) {
+            handleGameOver();
+            return;
+        }
+    }
+
     snake.unshift(nextHead);
 
-    if (nextHead.x === fruit.x && nextHead.y === fruit.y) {
+    const eatenFruitIndex = fruits.findIndex(f => f.x === nextHead.x && f.y === nextHead.y);
+    if (eatenFruitIndex > -1) {
         score += 10;
         scoreValue.textContent = score.toString();
-        spawnFruit();
+        const randomSoundSrc = eatSoundSources[Math.floor(Math.random() * eatSoundSources.length)];
+        const eatAudio = new Audio(randomSoundSrc);
+        eatAudio.play();
+        fruits.splice(eatenFruitIndex, 1);
+        spawnItem('fruits');
     } else {
-        snake.pop();
+        // Only pop the tail if we didn't hit a bomb (since we don't grow)
+        if (hitBombIndex === -1) {
+            snake.pop();
+        }
     }
 
     direction = { ...bufferedDirection };
@@ -153,6 +222,10 @@ function step() {
 }
 
 function handleKeydown(event) {
+    if (!gameStarted) {
+        gameStarted = true;
+        backgroundMusic.play();
+    }
     switch (event.key) {
         case 'ArrowUp':
             if (direction.y === 0) bufferedDirection = { x: 0, y: -1 };
@@ -176,6 +249,12 @@ function handleKeydown(event) {
 }
 
 document.addEventListener('keydown', handleKeydown);
+
+document.getElementById('up').addEventListener('touchstart', () => handleKeydown({ key: 'ArrowUp' }));
+document.getElementById('down').addEventListener('touchstart', () => handleKeydown({ key: 'ArrowDown' }));
+document.getElementById('left').addEventListener('touchstart', () => handleKeydown({ key: 'ArrowLeft' }));
+document.getElementById('right').addEventListener('touchstart', () => handleKeydown({ key: 'ArrowRight' }));
+
 
 canvas.dataset.over = 'false';
 resetGame();
